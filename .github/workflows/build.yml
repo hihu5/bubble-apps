@@ -1,18 +1,481 @@
-- name: Check APK exists
-    run: |
-      if ; then
-        echo "build.apk not found"
-        exit 1
-      fi
-      ls -lh build.apk
+name: Build APK (satu file)
 
-  - name: Create Release
-    uses: softprops/action-gh-release@v2
-    with:
-      tag_name: v1.0.0
-      name: Release v1.0.0
-      body: |
-        APK release otomatis dari GitHub Actions.
-        Download file build.apk di bagian Assets di bawah.
-      files: build.apk
-      overwrite_files: true
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.4'
+      - name: Tulis proyek
+        run: |
+          mkdir -p proj && cd proj
+          cat > settings.gradle << '__EOF__'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "BubbleApps"
+          include ':app'
+          __EOF__
+          cat > build.gradle << '__EOF__'
+          plugins {
+              id 'com.android.application' version '8.1.4' apply false
+          }
+          __EOF__
+          cat > gradle.properties << '__EOF__'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          __EOF__
+          mkdir -p app
+          cat > app/build.gradle << '__EOF__'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.bubble.apps'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.bubble.apps"
+                  minSdk 24
+                  targetSdk 33
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+          }
+          __EOF__
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml << '__EOF__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+              </queries>
+
+              <application
+                  android:icon="@drawable/bubble"
+                  android:label="@string/app_name"
+                  android:allowBackup="false">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:theme="@android:style/Theme.Translucent.NoTitleBar">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".OverlayService"
+                      android:exported="false" />
+              </application>
+          </manifest>
+          __EOF__
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/strings.xml << '__EOF__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">Bubble Apps</string>
+          </resources>
+          __EOF__
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_notif.xml << '__EOF__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#3A5FE0"
+                  android:pathData="M54,54m-50,0a50,50 0,1 1,100 0a50,50 0,1 1,-100 0" />
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M50,28h8v22h22v8h-22v22h-8v-22h-22v-8h22z" />
+          </vector>
+          __EOF__
+          mkdir -p app/src/main/java/com/bubble/apps
+          cat > app/src/main/java/com/bubble/apps/MainActivity.java << '__EOF__'
+          package com.bubble.apps;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.widget.Toast;
+
+          public class MainActivity extends Activity {
+
+              private boolean asked = false;
+
+              @Override
+              protected void onCreate(Bundle s) {
+                  super.onCreate(s);
+                  if (Build.VERSION.SDK_INT >= 33
+                          && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                          != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+                  }
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  if (!Settings.canDrawOverlays(this)) {
+                      if (asked) {
+                          Toast.makeText(this, "Izin 'Tampilkan di atas aplikasi lain' belum diberikan", Toast.LENGTH_LONG).show();
+                          finish();
+                          return;
+                      }
+                      asked = true;
+                      Toast.makeText(this, "Aktifkan izin untuk Bubble Apps, lalu kembali", Toast.LENGTH_LONG).show();
+                      startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                              Uri.parse("package:" + getPackageName())));
+                      return;
+                  }
+                  Intent i = new Intent(this, OverlayService.class);
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      startForegroundService(i);
+                  } else {
+                      startService(i);
+                  }
+                  Toast.makeText(this, "Tombol + aktif", Toast.LENGTH_SHORT).show();
+                  finish();
+              }
+          }
+          __EOF__
+          mkdir -p app/src/main/java/com/bubble/apps
+          cat > app/src/main/java/com/bubble/apps/OverlayService.java << '__EOF__'
+          package com.bubble.apps;
+
+          import android.app.ActivityOptions;
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.app.Service;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.content.pm.ResolveInfo;
+          import android.graphics.Color;
+          import android.graphics.PixelFormat;
+          import android.graphics.Rect;
+          import android.graphics.drawable.Drawable;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.IBinder;
+          import android.text.Editable;
+          import android.text.TextUtils;
+          import android.text.TextWatcher;
+          import android.util.DisplayMetrics;
+          import android.util.TypedValue;
+          import android.view.Gravity;
+          import android.view.KeyEvent;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.view.WindowManager;
+          import android.widget.BaseAdapter;
+          import android.widget.EditText;
+          import android.widget.FrameLayout;
+          import android.widget.GridView;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.List;
+          import java.util.Locale;
+
+          public class OverlayService extends Service {
+
+              static final String CH = "bubble_apps";
+              static final String STOP = "com.bubble.apps.STOP";
+
+              static class App {
+                  String label, pkg;
+                  Drawable icon;
+              }
+
+              WindowManager wm;
+              ImageView fab;
+              static final int FAB = 60;
+              WindowManager.LayoutParams fabLp;
+              FrameLayout panel;
+              BaseAdapter ad;
+              final List<App> all = new ArrayList<>();
+              final List<App> shown = new ArrayList<>();
+              int cascade = 0;
+
+              @Override
+              public IBinder onBind(Intent i) {
+                  return null;
+              }
+
+              @Override
+              public void onCreate() {
+                  super.onCreate();
+                  wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+                  startForeground(1, buildNotification());
+                  addFab();
+              }
+
+              @Override
+              public int onStartCommand(Intent i, int flags, int id) {
+                  if (i != null && STOP.equals(i.getAction())) {
+                      stopSelf();
+                  }
+                  return START_STICKY;
+              }
+
+              @Override
+              public void onDestroy() {
+                  closePanel();
+                  if (fab != null) {
+                      try { wm.removeView(fab); } catch (Exception e) { }
+                      fab = null;
+                  }
+                  super.onDestroy();
+              }
+
+              // ---------- util ----------
+              int dp(int v) {
+                  return (int) (v * getResources().getDisplayMetrics().density);
+              }
+
+              int type() {
+                  return Build.VERSION.SDK_INT >= 26
+                          ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                          : WindowManager.LayoutParams.TYPE_PHONE;
+              }
+
+              GradientDrawable shape(int color, int radiusDp) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(color);
+                  g.setCornerRadius(dp(radiusDp));
+                  return g;
+              }
+
+              Notification buildNotification() {
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      NotificationChannel c = new NotificationChannel(CH, "Bubble Apps", NotificationManager.IMPORTANCE_LOW);
+                      ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(c);
+                  }
+                  Intent s = new Intent(this, OverlayService.class).setAction(STOP);
+                  PendingIntent pi = PendingIntent.getService(this, 0, s,
+                          PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                  Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                          ? new Notification.Builder(this, CH)
+                          : new Notification.Builder(this);
+                  b.setSmallIcon(R.drawable.ic_notif)
+                          .setContentTitle("Bubble Apps aktif")
+                          .setContentText("Tombol + sedang melayang")
+                          .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Matikan", pi);
+                  return b.build();
+              }
+
+              // ---------- tombol + ----------
+              void addFab() {
+                  fab = new ImageView(this);
+                  fab.setImageResource(R.drawable.bubble);
+                  fab.setScaleType(ImageView.ScaleType.FIT_CENTER);
+
+                  fabLp = new WindowManager.LayoutParams(dp(FAB), dp(FAB), type(),
+                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                  | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                          PixelFormat.TRANSLUCENT);
+                  fabLp.gravity = Gravity.TOP | Gravity.START;
+                  fabLp.x = dp(6);
+                  fabLp.y = dp(220);
+
+                  fab.setOnTouchListener(new View.OnTouchListener() {
+                      int sx, sy;
+                      float tx, ty;
+                      boolean moved;
+
+                      @Override
+                      public boolean onTouch(View v, MotionEvent e) {
+                          switch (e.getAction()) {
+                              case MotionEvent.ACTION_DOWN:
+                                  sx = fabLp.x;
+                                  sy = fabLp.y;
+                                  tx = e.getRawX();
+                                  ty = e.getRawY();
+                                  moved = false;
+                                  return true;
+                              case MotionEvent.ACTION_MOVE:
+                                  float dx = e.getRawX() - tx;
+                                  float dy = e.getRawY() - ty;
+                                  if (Math.abs(dx) + Math.abs(dy) > dp(6)) moved = true;
+                                  if (moved) {
+                                      fabLp.x = (int) (sx + dx);
+                                      fabLp.y = (int) (sy + dy);
+                                      wm.updateViewLayout(fab, fabLp);
+                                  }
+                                  return true;
+                              case MotionEvent.ACTION_UP:
+                                  if (!moved) {
+                                      openPanel();
+                                  } else {
+                                      snap();
+                                  }
+                                  return true;
+                          }
+                          return false;
+                      }
+                  });
+                  wm.addView(fab, fabLp);
+              }
+
+              void snap() {
+                  DisplayMetrics dm = getResources().getDisplayMetrics();
+                  int size = dp(FAB), pad = dp(6);
+                  fabLp.x = (fabLp.x + size / 2 < dm.widthPixels / 2) ? pad : dm.widthPixels - size - pad;
+                  if (fabLp.y < 0) fabLp.y = 0;
+                  if (fabLp.y > dm.heightPixels - size) fabLp.y = dm.heightPixels - size;
+                  wm.updateViewLayout(fab, fabLp);
+              }
+
+              // ---------- HP mini ala iPhone ----------
+              void loadApps() {
+                  all.clear();
+                  PackageManager pm = getPackageManager();
+                  Intent m = new Intent(Intent.ACTION_MAIN);
+                  m.addCategory(Intent.CATEGORY_LAUNCHER);
+                  for (ResolveInfo r : pm.queryIntentActivities(m, 0)) {
+                      if (r.activityInfo.packageName.equals(getPackageName())) continue;
+                      App a = new App();
+                      a.label = String.valueOf(r.loadLabel(pm));
+                      a.pkg = r.activityInfo.packageName;
+                      a.icon = r.loadIcon(pm);
+                      all.add(a);
+                  }
+                  Collections.sort(all, (x, y) -> x.label.compareToIgnoreCase(y.label));
+              }
+
+              void filter(String q) {
+                  q = q.toLowerCase(Locale.getDefault()).trim();
+                  shown.clear();
+                  for (App a : all) {
+                      if (q.isEmpty() || a.label.toLowerCase(Locale.getDefault()).contains(q)) shown.add(a);
+                  }
+                  if (ad != null) ad.notifyDataSetChanged();
+              }
+
+              TextView button(String text, View.OnClickListener l) {
+                  TextView t = new TextView(this);
+                  t.setText(text);
+                  t.setTextColor(Color.WHITE);
+                  t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                  t.setGravity(Gravity.CENTER);
+                  t.setPadding(0, dp(10), 0, dp(10));
+                  t.setOnClickListener(l);
+                  t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                  return t;
+              }
+
+              void openPanel() {
+                  if (panel != null) return;
+                  loadApps();
+                  shown.clear();
+                  shown.addAll(all);
+
+                  DisplayMetrics dm = getResources().getDisplayMetrics();
+                  int w = Math.min(dp(300), (int) (dm.widthPixels * 0.82));
+                  int h = (int) (w * 2.0);
+                  if (h > dm.heightPixels * 0.88) {
+                      h = (int) (dm.heightPixels * 0.88);
+                      w = (int) (h / 2.0);
+                  }
+
+                  panel = new FrameLayout(this);
+                  panel.setBackgroundColor(0x99000000);
+                  panel.setOnClickListener(v -> closePanel());
+                  panel.setFocusableInTouchMode(true);
+                  panel.setOnKeyListener((v, code, ev) -> {
+                      if (code == KeyEvent.KEYCODE_BACK && ev.getAction() == KeyEvent.ACTION_UP) {
+                          closePanel();
+                          return true;
+                      }
+                      return false;
+                  });
+
+                  LinearLayout phone = new LinearLayout(this);
+                  phone.setOrientation(LinearLayout.VERTICAL);
+                  phone.setBackground(shape(0xFF05060B, 42));
+                  phone.setPadding(dp(8), dp(8), dp(8), dp(8));
+                  phone.setClickable(true);
+
+                  LinearLayout screen = new LinearLayout(this);
+                  screen.setOrientation(LinearLayout.VERTICAL);
+                  GradientDrawable sbg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                          new int[]{0xFF2A3A8F, 0xFF6A3FA0, 0xFFC0566E});
+                  sbg.setCornerRadius(dp(34));
+                  screen.setBackground(sbg);
+                  screen.setClipToOutline(true);
+                  phone.addView(screen, new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                  // notch
+                  FrameLayout top = new FrameLayout(this);
+                  View notch = new View(this);
+                  notch.setBackground(shape(Color.BLACK, 12));
+                  FrameLayout.LayoutParams nlp = new FrameLayout.LayoutParams(dp(90), dp(22),
+                          Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                  nlp.topMargin = dp(8);
+                  top.addView(notch, nlp);
+                  screen.addView(top, new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+
+                  // pencarian
+                  EditText et = new EditText(this);
+                  et.setHint("Cari aplikasi");
+                  et.setHintTextColor(0xAAFFFFFF);
+                  et.setTextColor(Color.WHITE);
+                  et.setSingleLine(true);
+                  et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                  et.setBackground(shape(0x33FFFFFF, 14));
+                  et.setPadding(dp(12), dp(8), dp(12), dp(8));
+                  et.addTextChangedListener(new TextWatcher() {
+                      public void beforeTextChanged(CharSequence s, int a, int
